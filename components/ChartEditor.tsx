@@ -14,6 +14,7 @@ export function ChartEditor() {
   const [mode, setMode] = useState<EditorMode>("editor");
   const [selectedSnap, setSelectedSnap] = useState<SnapDivision>("1/4");
   const [currentChartTimeMs, setCurrentChartTimeMs] = useState(0);
+  const [editorViewTimeMs, setEditorViewTimeMs] = useState(0);
   const [audioName, setAudioName] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [pressedLanes, setPressedLanes] = useState<Set<Lane>>(() => new Set());
@@ -32,7 +33,16 @@ export function ChartEditor() {
   const resolvedNoteIdsRef = useRef(resolvedNoteIds);
   const activeHoldIdsRef = useRef(activeHoldIds);
 
-  const currentTick = useMemo(() => getCurrentTick(currentChartTimeMs, chart.bpm), [chart.bpm, currentChartTimeMs]);
+  const displayTimeMs = mode === "editor" ? editorViewTimeMs : currentChartTimeMs;
+  const currentTick = useMemo(() => getCurrentTick(displayTimeMs, chart.bpm), [chart.bpm, displayTimeMs]);
+  const readAudioChartTimeMs = useCallback((): number => {
+    const audio = audioRef.current;
+    if (!audio) {
+      return currentChartTimeRef.current;
+    }
+
+    return getChartTimeMs(audio.currentTime, chartRef.current.offsetMs);
+  }, []);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -72,17 +82,15 @@ export function ChartEditor() {
 
     function tick() {
       const audio = audioRef.current;
-      if (audio) {
-        setCurrentChartTimeMs(getChartTimeMs(audio.currentTime, chartRef.current.offsetMs));
-        setIsPlaying(!audio.paused);
-      }
+      setCurrentChartTimeMs(readAudioChartTimeMs());
+      setIsPlaying(audio ? !audio.paused : false);
 
       frame = window.requestAnimationFrame(tick);
     }
 
     frame = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frame);
-  }, []);
+  }, [readAudioChartTimeMs]);
 
   useEffect(() => {
     function handleEnded() {
@@ -100,7 +108,7 @@ export function ChartEditor() {
     }
 
     const currentChart = chartRef.current;
-    const currentTime = currentChartTimeRef.current;
+    const currentTime = readAudioChartTimeMs();
     const nextResolved = new Set(resolvedNoteIdsRef.current);
     const nextActiveHolds = new Set(activeHoldIdsRef.current);
     let comboDelta = 0;
@@ -143,7 +151,7 @@ export function ChartEditor() {
         setCombo(0);
       }
     }
-  }, []);
+  }, [readAudioChartTimeMs]);
 
   useEffect(() => {
     evaluateMissesAndHoldCompletions();
@@ -164,7 +172,7 @@ export function ChartEditor() {
       setPressedLanes((value) => new Set(value).add(lane));
 
       const currentChart = chartRef.current;
-      const currentTime = currentChartTimeRef.current;
+      const currentTime = readAudioChartTimeMs();
       const note = findNearestHittableNote(currentChart.notes, lane, currentTime, currentChart.bpm, resolvedNoteIdsRef.current);
 
       if (!note) {
@@ -203,7 +211,7 @@ export function ChartEditor() {
       });
 
       const currentChart = chartRef.current;
-      const currentTime = currentChartTimeRef.current;
+      const currentTime = readAudioChartTimeMs();
       const brokenHold = currentChart.notes.find(
         (note) =>
           note.lane === lane &&
@@ -232,7 +240,7 @@ export function ChartEditor() {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, []);
+  }, [readAudioChartTimeMs]);
 
   function handleAudioImport(file: File) {
     if (audioUrlRef.current) {
@@ -322,6 +330,8 @@ export function ChartEditor() {
       setCombo(0);
       setMisses(0);
       setHoldDraft(null);
+    } else {
+      setEditorViewTimeMs(currentChartTimeRef.current);
     }
   }
 
@@ -351,7 +361,7 @@ export function ChartEditor() {
         selectedSnap={selectedSnap}
         isPlaying={isPlaying}
         audioName={audioName}
-        currentChartTimeMs={currentChartTimeMs}
+        currentChartTimeMs={displayTimeMs}
         onAudioImport={handleAudioImport}
         onChartChange={handleChartChange}
         onPlayPause={handlePlayPause}
@@ -367,18 +377,19 @@ export function ChartEditor() {
           chart={chart}
           mode={mode}
           selectedSnap={selectedSnap}
-          currentChartTimeMs={currentChartTimeMs}
+          viewTimeMs={displayTimeMs}
           pressedLanes={pressedLanes}
           resolvedNoteIds={resolvedNoteIds}
           activeHoldIds={activeHoldIds}
           holdDraft={holdDraft}
+          onViewTimeChange={setEditorViewTimeMs}
           onEditorClick={handleEditorClick}
         />
         <DebugPanel
           chart={chart}
           mode={mode}
           currentTick={currentTick}
-          currentChartTimeMs={currentChartTimeMs}
+          currentChartTimeMs={displayTimeMs}
           combo={combo}
           misses={misses}
           selectedCount={holdDraft ? 1 : 0}
